@@ -1,5 +1,5 @@
 import ephem
-from datetime import datetime
+from datetime import datetime, timedelta
 import math
 
 class VedicMathEngine:
@@ -32,6 +32,15 @@ class VedicMathEngine:
         lahiri = self.get_lahiri_ayanamsa(year, month, day)
         kp_offset = (5.0 / 60.0) + (55.0 / 3600.0) # ~0.0986 degrees
         return lahiri - kp_offset
+
+    def get_raman_ayanamsa(self, year: int, month: int = 1, day: int = 1) -> float:
+        """
+        Calculation of B.V. Raman Ayanamsa.
+        B.V. Raman ayanamsa is Lahiri minus ~1°26'47" (~1.4464 degrees).
+        """
+        lahiri = self.get_lahiri_ayanamsa(year, month, day)
+        raman_offset = 1.0 + (26.0 / 60.0) + (47.0 / 3600.0)
+        return lahiri - raman_offset
 
     def calculate_placidus_cusps(self, lst_deg: float, latitude: float, obliquity_deg: float) -> list:
         """
@@ -130,6 +139,14 @@ class VedicMathEngine:
         Calculate the Sidereal placement of Ascendant and main planets.
         Returns positions in degrees (0 to 360).
         """
+        # Guard against utc_hour == 24.0 (or minute overflow) safely via timedelta
+        hour_int = int(utc_hour)
+        minute_int = int(utc_minute)
+        if hour_int >= 24 or minute_int >= 60 or hour_int < 0 or minute_int < 0:
+            dt = datetime(year, month, day, 0, 0) + timedelta(hours=hour_int, minutes=minute_int)
+        else:
+            dt = datetime(year, month, day, hour_int, minute_int)
+
         # Set up Observer
         observer = ephem.Observer()
         observer.lon = str(lon)  # Pyephem takes strings for lat/lon for easy degree conversion
@@ -137,14 +154,17 @@ class VedicMathEngine:
         observer.elevation = 0
         
         # Build UTC string
-        date_str = f"{year}/{month}/{day} {int(utc_hour)}:{int(utc_minute):02d}:00"
+        date_str = dt.strftime("%Y/%m/%d %H:%M:%S")
         observer.date = ephem.Date(date_str)
         
-        # Calculate Ayanamsa for the year to convert Tropical -> Sidereal
-        if ayanamsa_type.lower() == "kp":
-            ayanamsa = self.get_kp_ayanamsa(year, month, day)
+        # Calculate Ayanamsa for the date to convert Tropical -> Sidereal
+        ayanamsa_key = (ayanamsa_type or "kp").strip().lower()
+        if ayanamsa_key == "kp":
+            ayanamsa = self.get_kp_ayanamsa(dt.year, dt.month, dt.day)
+        elif ayanamsa_key == "raman":
+            ayanamsa = self.get_raman_ayanamsa(dt.year, dt.month, dt.day)
         else:
-            ayanamsa = self.get_lahiri_ayanamsa(year, month, day)
+            ayanamsa = self.get_lahiri_ayanamsa(dt.year, dt.month, dt.day)
         
         # Planets to track
         bodies = {
@@ -157,60 +177,71 @@ class VedicMathEngine:
             "Saturn": ephem.Saturn(observer)
         }
         
-        # Note: Pyephem doesn't easily expose Rahu (North Node) directly in standard bodies out-of-box simply,
-        # but we can approximate or use nodes if needed later. For now, focus on main 7.
-        
         placements = {}
+        tropical_lons = {}
         for name, planet in bodies.items():
-            # ephem returns coordinates as angles in radians, e.g., planet.hlon (heliocentric)
             # For astrology we use geocentric longitude:
             planet.compute(observer)
-            # `planet.ra` is right ascension. `planet.a_ra` is astrometric.
-            # Ecliptic longitude is more complex in pyephem directly, but we can map equatorial to ecliptic.
-            # Pyephem has Ecliptic conversion:
             # Use epoch-of-date for ecliptic coordinates to match
             # the ayanamsa reference frame (tropical ecliptic of date)
             ecliptic = ephem.Ecliptic(planet, epoch=observer.date)
             
             # Ecliptic longitude in degrees
             tropical_lon_deg = math.degrees(ecliptic.lon)
+            tropical_lons[name] = tropical_lon_deg
             
             # Adjust to Sidereal
             sidereal_lon_deg = (tropical_lon_deg - ayanamsa) % 360.0
             placements[name] = sidereal_lon_deg
-            
-        # Add Lunar Nodes (Rahu and Ketu)
-        # Rahu is the North Node. PyEphem can calculate this indirectly or we can approximate.
-        # But we can get it by calculating the Ascending Node of the Moon's orbit.
-        # Since PyEphem doesn't have a direct "Rahu" object, standard practice is to use
-        # a slightly more manual approach or use an approximation formula.
-        # For an MVP, we will use a mean node calculation snippet.
-        
-        # Calculate Rahu (North Node) mean longitude
-        # Formula: Mean Node = 125.04452 - 1934.136261 * T
-        # T is Julian centuries since J2000.0
-        T = (date_str_for_t(year, month, day, utc_hour, utc_minute) - 2451545.0) / 36525.0
-        mean_node_trop = (125.04452 - 1934.136261 * T) % 360.0
-        placements["Rahu"] = (mean_node_trop - ayanamsa) % 360.0
-        placements["Ketu"] = (placements["Rahu"] + 180.0) % 360.0
-        
-        # Calculate Placidus House Cusps
+
+        # Calculate Placidus House Cusps at exact birth time before computing future velocity
         lst_deg = math.degrees(observer.sidereal_time())
         obliquity_deg = 23.439 # Standard
         house_cusps_trop = self.calculate_placidus_cusps(lst_deg, lat, obliquity_deg)
         
         # Convert all house cusps to Sidereal
         house_cusps_sidereal = [(c - ayanamsa) % 360.0 if c != 0.0 else 0.0 for c in house_cusps_trop]
+
+        # Retrograde velocity check using +1 hour ecliptic longitude
+        future_observer = ephem.Observer()
+        future_observer.lon = observer.lon
+        future_observer.lat = observer.lat
+        future_observer.elevation = 0
+        future_observer.date = ephem.Date(observer.date + 1.0 / 24.0)
+
+        retrogrades = {}
+        for name, planet in bodies.items():
+            if name in ("Sun", "Moon"):
+                retrogrades[name] = False
+                continue
+            planet.compute(future_observer)
+            ecliptic_future = ephem.Ecliptic(planet, epoch=future_observer.date)
+            lon2 = math.degrees(ecliptic_future.lon)
+            lon1 = tropical_lons[name]
+            delta = ((lon2 - lon1 + 180.0) % 360.0) - 180.0
+            retrogrades[name] = delta < 0
+            
+        # Calculate Rahu (North Node) mean longitude
+        # Formula: Mean Node = 125.04452 - 1934.136261 * T
+        # T is Julian centuries since J2000.0
+        T = (date_str_for_t(dt.year, dt.month, dt.day, dt.hour, dt.minute) - 2451545.0) / 36525.0
+        mean_node_trop = (125.04452 - 1934.136261 * T) % 360.0
+        placements["Rahu"] = (mean_node_trop - ayanamsa) % 360.0
+        placements["Ketu"] = (placements["Rahu"] + 180.0) % 360.0
+        retrogrades["Rahu"] = True
+        retrogrades["Ketu"] = True
             
         return {
             "Ascendant": house_cusps_sidereal[1],
             "Planets": placements,
-            "HouseCusps": house_cusps_sidereal[1:] # 1-indexed in result (index 0 is cusp 1)
+            "HouseCusps": house_cusps_sidereal[1:], # 1-indexed in result (index 0 is cusp 1)
+            "Retrogrades": retrogrades,
         }
 
 def date_str_for_t(y, m, d, h, min):
     """Helper to get Julian Date for Rahu calculation"""
-    return ephem.julian_date(ephem.Date(f"{y}/{m}/{d} {h}:{min}:00"))
+    dt = datetime(int(y), int(m), int(d), 0, 0) + timedelta(hours=int(h), minutes=int(min))
+    return ephem.julian_date(ephem.Date(dt.strftime("%Y/%m/%d %H:%M:%S")))
 
 # Quick Test
 if __name__ == "__main__":

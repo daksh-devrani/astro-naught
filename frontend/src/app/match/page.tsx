@@ -1,115 +1,225 @@
 "use client";
 
-import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { Suspense, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AlertCircle, Archive, RotateCcw } from "lucide-react";
+import { OsNavbar } from "@/components/os/OsNavbar";
+import { OsWindow } from "@/components/os/OsWindow";
+import { OsButton } from "@/components/os/OsButton";
 import MatchForm from "@/components/ui/MatchForm";
 import CompatibilityDashboard from "@/components/ui/CompatibilityDashboard";
+import { useUser } from "@/context/UserContext";
+import { apiPost, type BirthDataPayload } from "@/lib/api";
 
-export default function MatchPage() {
+interface MatchApiResponse {
+  person_a_info: { name: string; ascendant?: string };
+  person_b_info: { name: string; ascendant?: string };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  match_report: any;
+}
+
+function MatchPageContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const matchId = searchParams.get("id");
+  const { primaryProfile, savedMatches } = useUser();
+
   const [isLoading, setIsLoading] = useState(false);
-  const [matchData, setMatchData] = useState<any>(null);
-  const [submittedData, setSubmittedData] = useState<any>(null);
+  const [matchData, setMatchData] = useState<MatchApiResponse | null>(null);
+  const [submittedData, setSubmittedData] = useState<{
+    person_a: BirthDataPayload;
+    person_b: BirthDataPayload;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchMatch = async (formData: any) => {
+  const savedRecord = useMemo(() => {
+    if (!matchId) return null;
+    return savedMatches.find((m) => m.id === matchId) ?? null;
+  }, [matchId, savedMatches]);
+
+  const activeMatchData: MatchApiResponse | null = useMemo(() => {
+    if (matchData) return matchData;
+    if (savedRecord) {
+      return {
+        person_a_info: {
+          name: primaryProfile?.name || "Partner 1",
+          ascendant:
+            savedRecord.report?.person_a_ascendant ||
+            savedRecord.report?.person_a_info?.ascendant ||
+            "Natal",
+        },
+        person_b_info: {
+          name: savedRecord.name || savedRecord.personInfo?.name || "Partner 2",
+          ascendant:
+            savedRecord.report?.person_b_ascendant ||
+            savedRecord.report?.person_b_info?.ascendant ||
+            "Partner",
+        },
+        match_report: savedRecord.report,
+      };
+    }
+    return null;
+  }, [matchData, savedRecord, primaryProfile]);
+
+  const activeFormData = useMemo(() => {
+    if (submittedData) return submittedData;
+    if (savedRecord) {
+      return {
+        person_a: primaryProfile || null,
+        person_b: savedRecord.personInfo || null,
+      };
+    }
+    return null;
+  }, [submittedData, savedRecord, primaryProfile]);
+
+  const fetchMatch = async (formData: {
+    person_a: BirthDataPayload;
+    person_b: BirthDataPayload;
+  }) => {
     setIsLoading(true);
     setMatchData(null);
     setSubmittedData(formData);
     setError(null);
 
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"}/api/v1/match`, {
-        method: "POST", 
-        headers: { "Content-Type": "application/json" }, 
-        body: JSON.stringify(formData)
-      });
-
-      if (!res.ok) throw new Error("Failed to calculate synastry.");
-
-      const data = await res.json();
+      const data = await apiPost<MatchApiResponse>("/api/v1/match", formData);
       setMatchData(data);
-    } catch (err: any) {
-      setError(err.message || "An error occurred.");
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Failed to calculate synastry compatibility.";
+      setError(msg);
     } finally {
       setIsLoading(false);
     }
   };
 
+  const handleReset = () => {
+    setMatchData(null);
+    setSubmittedData(null);
+    setError(null);
+    if (matchId) {
+      router.replace("/match");
+    }
+  };
+
+  const isViewingMissingArchive = Boolean(matchId && !savedRecord && !matchData);
+
   return (
-    <main className="min-h-screen bg-[#0b0c10] text-slate-200 selection:bg-pink-500/30 font-sans relative overflow-x-hidden">
-      {/* Magical Background Elements */}
-      <div className="fixed inset-0 pointer-events-none z-0">
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-indigo-500/10 rounded-full blur-[120px]"></div>
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-pink-500/10 rounded-full blur-[120px]"></div>
-      </div>
+    <main className="min-h-screen bg-[#F5F6F8] bg-blueprint-grid text-[#0D1117] flex flex-col">
+      <OsNavbar currentPath="/match" pageLabel="astro-naught.os/match" />
 
-      <div className="relative z-10 max-w-7xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
-        
-        {/* Navigation */}
-        <Link href="/" className="inline-flex items-center gap-2 text-slate-400 hover:text-white transition-colors mb-12">
-          <ArrowLeft className="w-4 h-4" />
-          <span className="text-sm font-bold uppercase tracking-widest">Back to Individual Chart</span>
-        </Link>
+      <div className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 sm:py-10 space-y-6">
+        {isViewingMissingArchive && (
+          <OsWindow
+            title="ARCHIVE-LOOKUP.WARN"
+            badge="NOT FOUND"
+            variant="white"
+            stacked
+            className="max-w-xl mx-auto"
+          >
+            <div className="space-y-4">
+              <div className="flex items-start gap-2.5 text-sm text-[#0D1117]">
+                <AlertCircle className="w-5 h-5 text-[#C97A00] shrink-0 mt-0.5" />
+                <p>
+                  Saved match record <span className="font-mono font-bold">#{matchId}</span>{" "}
+                  was not found in local storage. Start a fresh synastry calculation below.
+                </p>
+              </div>
+              <OsButton variant="primary" size="sm" onClick={handleReset}>
+                Start New Match
+              </OsButton>
+            </div>
+          </OsWindow>
+        )}
 
-        {/* Dynamic Content Area */}
-        <div className="flex flex-col items-center justify-center">
+        {savedRecord && !matchData && (
+          <div className="max-w-6xl mx-auto bg-white border-[1.5px] border-[#0D1117] px-4 py-3 shadow-[3px_3px_0px_#0D1117] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 font-mono text-xs">
+              <Archive className="w-4 h-4 text-[#003F91]" />
+              <span className="font-bold uppercase text-[#003F91]">
+                Loaded Saved Match:
+              </span>
+              <span>
+                {savedRecord.name} ({savedRecord.overall_score}%) · Saved{" "}
+                {savedRecord.date_saved}
+              </span>
+            </div>
+            <OsButton variant="secondary" size="sm" onClick={handleReset}>
+              <RotateCcw className="w-3.5 h-3.5" />
+              New Calculation
+            </OsButton>
+          </div>
+        )}
 
-          <AnimatePresence mode="wait">
-            {!matchData && (
-              <motion.div key="form" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="w-full">
-                <MatchForm onSubmit={fetchMatch} isLoading={isLoading} />
-              </motion.div>
-            )}
-
-            {error && (
-              <motion.div 
-                key="error-msg"
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                className="text-center p-8 rounded-xl bg-red-500/10 border border-red-500/20 max-w-md mt-10"
+        {error && (
+          <OsWindow
+            title="SYNASTRY-ENGINE.ERR"
+            badge="ERROR"
+            variant="white"
+            className="max-w-2xl mx-auto"
+          >
+            <div className="space-y-4">
+              <div className="flex items-start gap-2.5 text-[#C82333] font-mono text-xs sm:text-sm font-bold">
+                <AlertCircle className="w-5 h-5 shrink-0" />
+                <p>{error}</p>
+              </div>
+              <OsButton
+                variant="secondary"
+                size="sm"
+                onClick={() => setError(null)}
               >
-                <p className="text-red-400 font-mono text-sm mb-4">{error}</p>
-                <button 
-                  onClick={() => { setError(null); }}
-                  className="text-xs font-bold text-slate-400 hover:text-white underline tracking-widest uppercase"
-                >
-                  Try Again
-                </button>
-              </motion.div>
-            )}
+                Dismiss &amp; Retry
+              </OsButton>
+            </div>
+          </OsWindow>
+        )}
 
-            {matchData && !isLoading && (
-              <motion.div
-                key="results"
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="w-full"
-              >
-                <CompatibilityDashboard 
-                  report={matchData.match_report} 
-                  personAInfo={matchData.person_a_info} 
-                  personBInfo={matchData.person_b_info} 
-                  formData={submittedData}
-                />
+        {!activeMatchData && !isViewingMissingArchive && (
+          <MatchForm onSubmit={fetchMatch} isLoading={isLoading} />
+        )}
 
-                <div className="mt-12 flex justify-center pb-20">
-                  <button
-                    onClick={() => setMatchData(null)}
-                    className="px-6 py-2 rounded-full border border-slate-700 hover:border-pink-500/50 text-slate-400 hover:text-pink-100 transition-colors"
-                  >
-                    Calculate Another Match
-                  </button>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+        {activeMatchData && !isLoading && (
+          <div className="space-y-6">
+            <CompatibilityDashboard
+              report={activeMatchData.match_report}
+              personAInfo={activeMatchData.person_a_info}
+              personBInfo={activeMatchData.person_b_info}
+              formData={activeFormData}
+              isSharedView={Boolean(savedRecord && !matchData)}
+            />
 
-        </div>
+            <div className="flex justify-center pb-8">
+              <OsButton variant="secondary" size="lg" onClick={handleReset}>
+                <RotateCcw className="w-4 h-4" />
+                Calculate Another Match
+              </OsButton>
+            </div>
+          </div>
+        )}
       </div>
     </main>
+  );
+}
+
+export default function MatchPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#F5F6F8] bg-blueprint-grid text-[#0D1117]">
+          <OsNavbar currentPath="/match" pageLabel="astro-naught.os/match" />
+          <div className="max-w-xl mx-auto px-4 py-16">
+            <OsWindow title="SYNASTRY-ENGINE.BOOT" variant="cobalt" stacked>
+              <p className="font-mono text-xs uppercase tracking-wider text-white">
+                Loading Synastry Workstation...
+              </p>
+            </OsWindow>
+          </div>
+        </div>
+      }
+    >
+      <MatchPageContent />
+    </Suspense>
   );
 }

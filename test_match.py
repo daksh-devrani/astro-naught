@@ -14,7 +14,7 @@ astrology_engine = AstrologyEngine()
 m1 = math_engine.calculate_positions(2005, 9, 27, 7, 17, 28.3670, 79.4304, 'KP')
 c1 = astrology_engine.generate_chart(m1, 'KP')
 moon_1 = c1["planets"]["Moon"]
-moon_deg_1 = moon_1.get("degree", moon_1.get("longitude", 0))
+moon_deg_1 = moon_1.get("absolute_degree", moon_1.get("degree", 0))
 moon_sign_1 = moon_1.get("sign_number", 1)
 
 # Person 2: 27-02-1999 2:51pm Bareilly
@@ -22,7 +22,7 @@ moon_sign_1 = moon_1.get("sign_number", 1)
 m2 = math_engine.calculate_positions(1999, 2, 27, 9, 21, 28.3670, 79.4304, 'KP')
 c2 = astrology_engine.generate_chart(m2, 'KP')
 moon_2 = c2["planets"]["Moon"]
-moon_deg_2 = moon_2.get("degree", moon_2.get("longitude", 0))
+moon_deg_2 = moon_2.get("absolute_degree", moon_2.get("degree", 0))
 moon_sign_2 = moon_2.get("sign_number", 1)
 
 res = AshtakootCalculator.calculate(moon_deg_1, moon_deg_2, moon_sign_1, moon_sign_2)

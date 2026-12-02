@@ -125,6 +125,19 @@ class AstrologyEngine:
                 "degree": degree_in_sign * 2 # Normalized to 30 for consistency
             }
 
+        if division == 10:
+            # Dashamsha (D10)
+            dashamsha_num = int(degree_in_sign // 3.0) # 0 to 9
+            is_odd = sign_number % 2 != 0
+            start_sign = sign_number if is_odd else ((sign_number + 8) % 12 or 12)
+            v_sign_num = (start_sign + dashamsha_num - 1) % 12 + 1
+            from backend.rules.constants import SIGN_NAMES
+            return {
+                "sign": SIGN_NAMES[v_sign_num],
+                "sign_number": v_sign_num,
+                "degree": (degree_in_sign % 3.0) * 10
+            }
+
         # General cyclic formula for D9, D12, D60 etc.
         # This matches the method of multiplying absolute longitude and stripping full circles.
         v_degree = (degree * float(division)) % 360.0
@@ -290,6 +303,7 @@ class AstrologyEngine:
         """
         ascendant_deg = calculation_results["Ascendant"]
         planets_deg = calculation_results["Planets"]
+        retrogrades = calculation_results.get("Retrogrades", {})
         
         # 1. Map Ascendant (D1)
         asc_info = self.degree_to_zodiac(ascendant_deg)
@@ -347,6 +361,7 @@ class AstrologyEngine:
                 "D1": {i: [] for i in range(1, 13)},
                 "D2": {i: [] for i in range(1, 13)},
                 "D9": {i: [] for i in range(1, 13)},
+                "D10": {i: [] for i in range(1, 13)},
                 "D12": {i: [] for i in range(1, 13)},
                 "D60": {i: [] for i in range(1, 13)}
             },
@@ -367,6 +382,7 @@ class AstrologyEngine:
             chart_data["kp_cusps"][cusp_num] = {
                 "degree": cusp_deg,
                 "sign": z_info["sign"],
+                "sign_name": z_info["sign"],
                 "sign_number": z_info["sign_number"],
                 "nakshatra": n_info["nakshatra"],
                 "star_lord": sub_info["star_lord"],
@@ -424,6 +440,7 @@ class AstrologyEngine:
                 "sign": zodiac_info["sign"],
                 "sign_number": planet_sign_number,
                 "degree_in_sign": zodiac_info["degree"],
+                "is_retrograde": retrogrades.get(planet, False),
                 "is_exalted": EXALTED_SIGNS.get(planet) == planet_sign_number,
                 "is_debilitated": DEBILITATED_SIGNS.get(planet) == planet_sign_number,
                 "is_combust": is_combust,
@@ -443,6 +460,8 @@ class AstrologyEngine:
                 "d2_sign_number": self.calculate_varga(degree, 2)["sign_number"],
                 "d9_sign": navamsa_info["sign"],
                 "d9_sign_number": navamsa_info["sign_number"],
+                "d10_sign": self.calculate_varga(degree, 10)["sign"],
+                "d10_sign_number": self.calculate_varga(degree, 10)["sign_number"],
                 "d12_sign": self.calculate_varga(degree, 12)["sign"],
                 "d12_sign_number": self.calculate_varga(degree, 12)["sign_number"],
                 "d60_sign": self.calculate_varga(degree, 60)["sign"],
@@ -462,6 +481,7 @@ class AstrologyEngine:
             chart_data["varga_charts"]["D1"][planet_sign_number].append(planet)
             chart_data["varga_charts"]["D2"][self.calculate_varga(degree, 2)["sign_number"]].append(planet)
             chart_data["varga_charts"]["D9"][navamsa_info["sign_number"]].append(planet)
+            chart_data["varga_charts"]["D10"][self.calculate_varga(degree, 10)["sign_number"]].append(planet)
             chart_data["varga_charts"]["D12"][self.calculate_varga(degree, 12)["sign_number"]].append(planet)
             chart_data["varga_charts"]["D60"][self.calculate_varga(degree, 60)["sign_number"]].append(planet)
 
@@ -490,13 +510,16 @@ class AstrologyEngine:
             return chart_data["planets"].get(p_name, {}).get("kp_star_lord")
 
         # Process each house
+        kp_cusps = chart_data.get("kp_cusps", {})
+        kp_houses = chart_data.get("kp_houses", {})
         for h_num in range(1, 13):
-            cusp = chart_data["kp_cusps"][h_num]
-            owner = cusp["sign_lord"]
-            occupants = chart_data["kp_houses"][h_num]
+            cusp = kp_cusps.get(h_num) or kp_cusps.get(str(h_num), {})
+            owner = cusp.get("sign_lord")
+            occupants = kp_houses.get(h_num) or kp_houses.get(str(h_num), [])
             
             # Level 4: House Owner
-            significators[h_num]["L4"].append(owner)
+            if owner:
+                significators[h_num]["L4"].append(owner)
             
             # Level 2: House Occupants
             for occ in occupants:
@@ -507,7 +530,7 @@ class AstrologyEngine:
                     significators[h_num]["L1"].append(sl)
             
             # Level 3: Star Lord of House Owner
-            owner_sl = get_star_lord(owner)
+            owner_sl = get_star_lord(owner) if owner else None
             if owner_sl and owner_sl not in significators[h_num]["L3"]:
                 significators[h_num]["L3"].append(owner_sl)
                 

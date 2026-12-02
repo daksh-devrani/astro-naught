@@ -179,8 +179,10 @@ class MatchMaker:
                     strengths.append("Saturn-Moon Harmony: Deep sense of duty, loyalty, and long-term security.")
                     
         # KP 7th Cusp Alignment (Checking if SubLords match or signify matching houses)
-        h7_a = self.chart_a.get("kp_cusps", {}).get("7", {}).get("sub_lord")
-        h7_b = self.chart_b.get("kp_cusps", {}).get("7", {}).get("sub_lord")
+        cusps_a = self.chart_a.get("kp_cusps") or {}
+        cusps_b = self.chart_b.get("kp_cusps") or {}
+        h7_a = (cusps_a.get(7) or cusps_a.get("7") or {}).get("sub_lord")
+        h7_b = (cusps_b.get(7) or cusps_b.get("7") or {}).get("sub_lord")
         if h7_a and h7_b and h7_a == h7_b:
             score += 20
             strengths.append(f"KP Partnership Alignment: Both share {h7_a} as the 7th Cusp Sub-Lord, indicating shared relationship destiny.")
@@ -210,6 +212,126 @@ class MatchMaker:
                 challenges.append("Value Clash: Disagreements over family expansion, religion, or core beliefs.")
 
         return {"score": min(max(score, 0), 100), "strengths": strengths, "challenges": challenges}
+
+    COMPOSITE_SIGNS = [
+        "Aries", "Taurus", "Gemini", "Cancer",
+        "Leo", "Virgo", "Libra", "Scorpio",
+        "Sagittarius", "Capricorn", "Aquarius", "Pisces",
+    ]
+    COMPOSITE_PLANETS = [
+        "Sun", "Moon", "Mars", "Mercury", "Jupiter",
+        "Venus", "Saturn", "Rahu", "Ketu",
+    ]
+
+    @staticmethod
+    def _circular_midpoint(d1: float, d2: float) -> float:
+        """Computes the shortest-arc circular midpoint between two ecliptic longitudes."""
+        return (d1 + (((d2 - d1 + 180.0) % 360.0) - 180.0) / 2.0) % 360.0
+
+    @classmethod
+    def _extract_degree(cls, node: dict, fallback_deg: float = 0.0) -> float:
+        if not isinstance(node, dict):
+            return fallback_deg
+        for key in ("absolute_degree", "degree"):
+            val = node.get(key)
+            if val is not None:
+                return float(val) % 360.0
+        sign_num = node.get("sign_number")
+        if isinstance(sign_num, (int, float)) and 1 <= int(sign_num) <= 12:
+            deg_in_sign = float(node.get("degree_in_sign", 0.0) or 0.0)
+            return ((int(sign_num) - 1) * 30.0 + deg_in_sign) % 360.0
+        sign_name = node.get("sign")
+        if sign_name in cls.COMPOSITE_SIGNS:
+            deg_in_sign = float(node.get("degree_in_sign", 0.0) or 0.0)
+            return (cls.COMPOSITE_SIGNS.index(sign_name) * 30.0 + deg_in_sign) % 360.0
+        return fallback_deg
+
+    @staticmethod
+    def _composite_theme(asc_sign: str, planet_houses: dict[str, int]) -> str:
+        asc_themes = {
+            "Aries": "bold shared initiative, candor, and pioneering adventure together",
+            "Taurus": "grounded loyalty, sensual comfort, and enduring material stability",
+            "Gemini": "playful curiosity, vibrant dialogue, and constant intellectual exchange",
+            "Cancer": "deep emotional sanctuary, nurturing loyalty, and building a sacred home",
+            "Leo": "warmhearted radiance, creative pride, and mutual celebration",
+            "Virgo": "thoughtful devotion, practical teamwork, and mutual self-improvement",
+            "Libra": "refined harmony, romantic partnership, and shared aesthetic balance",
+            "Scorpio": "transformative emotional depth, intense loyalty, and soul-level trust",
+            "Sagittarius": "expansive optimism, shared philosophy, and lifelong exploration",
+            "Capricorn": "purposeful commitment, steady ambition, and lasting structural resilience",
+            "Aquarius": "unconventional friendship, shared ideals, and freedom within unity",
+            "Pisces": "compassionate empathy, spiritual resonance, and poetic imagination",
+        }
+        base = asc_themes.get(asc_sign, "balanced mutual growth and shared purpose")
+        highlights = []
+        if "Sun" in planet_houses:
+            highlights.append(f"Composite Sun in House {planet_houses['Sun']} channels shared identity")
+        if "Moon" in planet_houses:
+            highlights.append(f"Composite Moon in House {planet_houses['Moon']} anchors emotional closeness")
+        if "Venus" in planet_houses:
+            highlights.append(f"Composite Venus in House {planet_houses['Venus']} nourishes affection")
+        detail = "; ".join(highlights) + "." if highlights else ""
+        return f"With a {asc_sign} Composite Ascendant, this bond thrives on {base}. {detail}".strip()
+
+    def build_composite_chart(self) -> dict:
+        """
+        Builds a Davison/Composite midpoint chart from Chart A and Chart B
+        using circular midpoints for Ascendant and all 9 Vedic planets.
+        """
+        asc_a_deg = self._extract_degree(self.chart_a.get("ascendant", {}))
+        asc_b_deg = self._extract_degree(self.chart_b.get("ascendant", {}))
+        comp_asc_deg = self._circular_midpoint(asc_a_deg, asc_b_deg)
+        comp_asc_sign_num = int(comp_asc_deg // 30.0) + 1
+        comp_asc_sign = self.COMPOSITE_SIGNS[comp_asc_sign_num - 1]
+
+        planets_a = self.chart_a.get("planets") or {}
+        planets_b = self.chart_b.get("planets") or {}
+
+        houses_map: dict[int, list[dict]] = {h: [] for h in range(1, 13)}
+        planet_houses: dict[str, int] = {}
+
+        for p_name in self.COMPOSITE_PLANETS:
+            p_a = planets_a.get(p_name)
+            p_b = planets_b.get(p_name)
+            if not isinstance(p_a, dict) and not isinstance(p_b, dict):
+                continue
+
+            if isinstance(p_a, dict) and isinstance(p_b, dict):
+                d1 = self._extract_degree(p_a)
+                d2 = self._extract_degree(p_b)
+                mid_deg = self._circular_midpoint(d1, d2)
+            elif isinstance(p_a, dict):
+                mid_deg = self._extract_degree(p_a)
+            else:
+                mid_deg = self._extract_degree(p_b)
+
+            p_sign_num = int(mid_deg // 30.0) + 1
+            house_num = ((p_sign_num - comp_asc_sign_num) % 12) + 1
+            planet_houses[p_name] = house_num
+            houses_map[house_num].append({
+                "name": p_name,
+                "degree": round(mid_deg % 30.0, 2),
+            })
+
+        houses = []
+        for h in range(1, 13):
+            rashi_num = ((comp_asc_sign_num - 1 + h - 1) % 12) + 1
+            houses.append({
+                "houseNumber": h,
+                "rashiNumber": rashi_num,
+                "sign": self.COMPOSITE_SIGNS[rashi_num - 1],
+                "planets": houses_map[h],
+            })
+
+        return {
+            "ascendant": {
+                "sign": comp_asc_sign,
+                "sign_number": comp_asc_sign_num,
+                "degree": round(comp_asc_deg, 2),
+            },
+            "houses": houses,
+            "relationship_theme": self._composite_theme(comp_asc_sign, planet_houses),
+        }
 
     def run_match(self) -> dict:
         """Compiles the full matching profile."""
@@ -256,5 +378,6 @@ class MatchMaker:
                 "family": family["score"]
             },
             "top_strengths": all_strengths[:5],
-            "potential_challenges": all_challenges[:5]
+            "potential_challenges": all_challenges[:5],
+            "composite_chart": self.build_composite_chart(),
         }

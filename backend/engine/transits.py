@@ -1,39 +1,66 @@
 from datetime import datetime
+from backend.engine.sade_sati import SadeSatiTracker
+from backend.rules.constants import SIGN_NAMES
+
 
 class TransitEngine:
     """
     Calculates where the planets are currently (Transit Chart) 
     and overlays them onto a Natal Chart to generate daily/weekly deterministic insights.
     """
+
+    PLANET_ORDER = ["Sun", "Moon", "Mars", "Mercury", "Jupiter", "Venus", "Saturn", "Rahu", "Ketu"]
     
     def __init__(self, natal_chart: dict, current_positions: dict):
         self.natal_chart = natal_chart
         self.current_positions = current_positions
+
+    @staticmethod
+    def _extract_degree(planet_entry) -> float | None:
+        if isinstance(planet_entry, (int, float)):
+            return float(planet_entry) % 360.0
+        if isinstance(planet_entry, dict):
+            deg = planet_entry.get("absolute_degree", planet_entry.get("degree"))
+            if deg is not None:
+                return float(deg) % 360.0
+        return None
         
     def _get_house_for_degree(self, degree: float) -> int:
         """Determines which house a given degree falls into based on the natal KP cusps."""
+        norm_deg = float(degree) % 360.0
         cusps = self.natal_chart.get("kp_cusps", {})
         if not cusps:
             # Fallback to whole sign houses if KP cusps are missing
             asc_sign = self.natal_chart.get("ascendant", {}).get("sign_number", 1)
-            transit_sign = int(degree // 30) + 1
-            house = (transit_sign - asc_sign) % 12 + 1
-            return house
+            transit_sign = int(norm_deg // 30.0) + 1
+            return (transit_sign - asc_sign) % 12 + 1
 
-        # KP Cusp Logic
-        # Houses are defined by Cusp 1 to Cusp 2, Cusp 2 to Cusp 3, etc.
+        # KP Cusp Logic (handle both int and str keys, and both "degree" and "absolute_degree")
+        matched_any_cusp = False
         for h in range(1, 13):
-            curr_cusp = cusps.get(str(h), {}).get("absolute_degree", 0)
-            next_cusp = cusps.get(str((h % 12) + 1), {}).get("absolute_degree", 0)
+            next_h = (h % 12) + 1
+            curr_obj = cusps.get(h) if h in cusps else cusps.get(str(h))
+            next_obj = cusps.get(next_h) if next_h in cusps else cusps.get(str(next_h))
+            if not isinstance(curr_obj, dict) or not isinstance(next_obj, dict):
+                continue
+
+            matched_any_cusp = True
+            curr_cusp = float(curr_obj.get("degree", curr_obj.get("absolute_degree", 0))) % 360.0
+            next_cusp = float(next_obj.get("degree", next_obj.get("absolute_degree", 0))) % 360.0
             
             # Normal case (e.g., Cusp 1 at 10 deg, Cusp 2 at 40 deg)
             if curr_cusp < next_cusp:
-                if curr_cusp <= degree < next_cusp:
+                if curr_cusp <= norm_deg < next_cusp:
                     return h
-            else:
+            elif curr_cusp > next_cusp:
                 # Wrap around 360 case (e.g., Cusp 12 at 350 deg, Cusp 1 at 20 deg)
-                if degree >= curr_cusp or degree < next_cusp:
+                if norm_deg >= curr_cusp or norm_deg < next_cusp:
                     return h
+
+        if not matched_any_cusp:
+            asc_sign = self.natal_chart.get("ascendant", {}).get("sign_number", 1)
+            transit_sign = int(norm_deg // 30.0) + 1
+            return (transit_sign - asc_sign) % 12 + 1
                     
         return 1 # Fallback
 
@@ -45,24 +72,86 @@ class TransitEngine:
         insights = []
         
         # 1. Transit Moon (Daily Mood/Focus)
-        moon_transit_deg = self.current_positions.get("Moon", {}).get("absolute_degree")
+        moon_transit_deg = self._extract_degree(self.current_positions.get("Moon"))
         if moon_transit_deg is not None:
             moon_house = self._get_house_for_degree(moon_transit_deg)
             insights.append(self._get_moon_transit_insight(moon_house))
             
         # 2. Transit Sun (Monthly Theme)
-        sun_transit_deg = self.current_positions.get("Sun", {}).get("absolute_degree")
+        sun_transit_deg = self._extract_degree(self.current_positions.get("Sun"))
         if sun_transit_deg is not None:
             sun_house = self._get_house_for_degree(sun_transit_deg)
             insights.append(self._get_sun_transit_insight(sun_house))
             
         # 3. Transit Jupiter (Yearly Growth)
-        jup_transit_deg = self.current_positions.get("Jupiter", {}).get("absolute_degree")
+        jup_transit_deg = self._extract_degree(self.current_positions.get("Jupiter"))
         if jup_transit_deg is not None:
             jup_house = self._get_house_for_degree(jup_transit_deg)
             insights.append(self._get_jupiter_transit_insight(jup_house))
             
+        # 4. Transit Saturn (Current Sade Sati & Challenges)
+        saturn_transit_deg = self._extract_degree(self.current_positions.get("Saturn"))
+        if saturn_transit_deg is not None:
+            saturn_house = self._get_house_for_degree(saturn_transit_deg)
+            insights.append(self._get_saturn_transit_insight(saturn_house, saturn_transit_deg))
+            
         return insights
+
+    def generate_all_planet_transits(self) -> list:
+        """
+        Returns structured transit details for all 9 Vedic planets, including
+        their natal house overlay, retrograde status, and major aspects (conjunction,
+        opposition, trine within 6 degrees) to natal planets.
+        """
+        natal_planets = self.natal_chart.get("planets", {})
+        results = []
+
+        for planet in self.PLANET_ORDER:
+            p_entry = self.current_positions.get(planet)
+            abs_deg = self._extract_degree(p_entry)
+            if abs_deg is None:
+                continue
+
+            sign_number = int(abs_deg // 30.0) + 1
+            degree_in_sign = abs_deg % 30.0
+            sign_name = SIGN_NAMES.get(sign_number, f"Sign {sign_number}")
+            is_retrograde = planet in ("Rahu", "Ketu")
+
+            if isinstance(p_entry, dict):
+                sign_name = p_entry.get("sign", sign_name)
+                sign_number = p_entry.get("sign_number", sign_number)
+                degree_in_sign = p_entry.get("degree_in_sign", degree_in_sign)
+                is_retrograde = bool(p_entry.get("is_retrograde", is_retrograde))
+
+            natal_house = self._get_house_for_degree(abs_deg)
+            natal_aspects = []
+
+            for natal_name, natal_entry in natal_planets.items():
+                natal_deg = self._extract_degree(natal_entry)
+                if natal_deg is None:
+                    continue
+                diff = abs(abs_deg - natal_deg)
+                dist = min(diff, 360.0 - diff)
+
+                if dist <= 6.0:
+                    natal_aspects.append(f"Conjunction Natal {natal_name} ({round(dist, 1)}°)")
+                elif abs(dist - 180.0) <= 6.0:
+                    natal_aspects.append(f"Opposition Natal {natal_name} ({round(abs(dist - 180.0), 1)}°)")
+                elif abs(dist - 120.0) <= 6.0:
+                    natal_aspects.append(f"Trine Natal {natal_name} ({round(abs(dist - 120.0), 1)}°)")
+
+            results.append({
+                "planet": planet,
+                "sign": sign_name,
+                "sign_number": sign_number,
+                "degree_in_sign": round(degree_in_sign, 2),
+                "absolute_degree": round(abs_deg, 4),
+                "natal_house": natal_house,
+                "is_retrograde": is_retrograde,
+                "natal_aspects": natal_aspects,
+            })
+
+        return results
 
     def _get_moon_transit_insight(self, house: int) -> dict:
         interpretations = {
@@ -125,4 +214,38 @@ class TransitEngine:
             "planet": "Jupiter",
             "type": "Yearly Growth (Changes every 12 months)",
             "insight": interpretations.get(house, interpretations[1])
+        }
+
+    def _get_saturn_transit_insight(self, house: int, transit_deg: float) -> dict:
+        sade_sati = SadeSatiTracker.analyze(self.natal_chart, transit_deg)
+        sade_sati_msg = ""
+        if sade_sati.get("is_active"):
+            sade_sati_msg = (
+                f" ⚠️ {sade_sati['status_label']} "
+                f"({sade_sati['phase_progress_percent']}% through {sade_sati['transit_saturn_sign_name']}, "
+                f"~{sade_sati['estimated_days_remaining_in_phase']} days remaining in phase). "
+                f"{sade_sati['summary']}"
+            )
+
+        interpretations = {
+            1: "Transit Saturn in your 1st House brings heavy responsibilities and demands immense discipline. You are restructuring your entire identity.",
+            2: "Transit Saturn in your 2nd House restricts finances to teach you the true value of resources. Budget carefully.",
+            3: "Transit Saturn in your 3rd House requires serious mental focus. You may take on new studies or face challenges with siblings.",
+            4: "Transit Saturn in your 4th House brings heavy responsibilities at home or with family. You are building emotional maturity.",
+            5: "Transit Saturn in your 5th House restricts careless fun, asking you to take your creative projects or romance very seriously.",
+            6: "Transit Saturn in your 6th House is excellent for hard work. Build strict health and work routines now.",
+            7: "Transit Saturn in your 7th House tests relationships. Weak partnerships may end, while strong ones solidify.",
+            8: "Transit Saturn in your 8th House brings deep psychological restructuring. Manage debts and shared resources carefully.",
+            9: "Transit Saturn in your 9th House tests your belief systems. A time for serious study or prolonged travel for work.",
+            10: "Transit Saturn in your 10th House is a peak career transit. Hard work pays off with massive authority, but failure to take responsibility brings public falls.",
+            11: "Transit Saturn in your 11th House narrows your social circle to only the most reliable, serious friends.",
+            12: "Transit Saturn in your 12th House is a time of spiritual isolation and wrapping up a 30-year life cycle. Rest and reflect."
+        }
+        
+        base_insight = interpretations.get(house, "Saturn brings discipline and hard work to this area of life.")
+        return {
+            "planet": "Saturn",
+            "type": "Karmic Lessons (Changes every 2.5 years)",
+            "insight": base_insight + sade_sati_msg,
+            "sade_sati": sade_sati
         }

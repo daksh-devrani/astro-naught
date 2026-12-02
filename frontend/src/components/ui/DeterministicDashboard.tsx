@@ -1,18 +1,41 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+"use client";
+
 import { useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Sparkles, TrendingUp, AlertTriangle, CheckCircle, Share2, Check, X } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  Sparkles,
+  TrendingUp,
+  AlertTriangle,
+  CheckCircle,
+  Share2,
+  Check,
+  X,
+} from "lucide-react";
+import { OsWindow } from "@/components/os/OsWindow";
+import { OsButton } from "@/components/os/OsButton";
+import { apiPost } from "@/lib/api";
 
 interface DeterministicDashboardProps {
   eventSynthesis: Record<string, any>;
+  chartData?: any;
   formData?: any;
   isSharedView?: boolean;
 }
 
-export default function DeterministicDashboard({ eventSynthesis, formData, isSharedView = false }: DeterministicDashboardProps) {
+export default function DeterministicDashboard({
+  eventSynthesis,
+  chartData,
+  formData,
+  isSharedView = false,
+}: DeterministicDashboardProps) {
   const [isSharing, setIsSharing] = useState(false);
   const [shareSuccess, setShareSuccess] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
   const [explainingTopic, setExplainingTopic] = useState<string | null>(null);
-  const [explanationResult, setExplanationResult] = useState<string | null>(null);
+  const [explanationResult, setExplanationResult] = useState<string | null>(
+    null
+  );
 
   if (!eventSynthesis) return null;
 
@@ -20,215 +43,271 @@ export default function DeterministicDashboard({ eventSynthesis, formData, isSha
     setExplainingTopic(topic);
     setExplanationResult(null);
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"}/api/v1/explain`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic, context })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setExplanationResult(data.explanation);
-      } else {
-        setExplanationResult("The AI Translator is currently offline. Please configure the GEMINI_API_KEY.");
-      }
-    } catch (err) {
-      setExplanationResult("Failed to connect to the AI Translator.");
+      const data = await apiPost("/api/v1/explain", { topic, context });
+      setExplanationResult(data.explanation);
+    } catch (err: any) {
+      setExplanationResult(
+        err?.message ||
+          "The AI Translator is offline right now. Configure GEMINI_API_KEY or GROQ_API_KEY on backend."
+      );
     }
   };
 
   const handleShare = async () => {
     setIsSharing(true);
+    setShareError(null);
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"}/api/v1/share`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: "synthesis",
-          input_payload: formData,
-          result_payload: { eventSynthesis }
-        })
+      const payloadType = chartData ? "single" : "synthesis";
+      const resultPayload = chartData
+        ? { chartData, eventSynthesis }
+        : { eventSynthesis };
+
+      const data = await apiPost("/api/v1/share", {
+        type: payloadType,
+        input_payload: formData || {},
+        result_payload: resultPayload,
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        const shareUrl = `${window.location.origin}/r/${data.short_code}`;
-        await navigator.clipboard.writeText(shareUrl);
-        setShareSuccess(true);
-        setTimeout(() => setShareSuccess(false), 3000);
-      }
-    } catch (err) {
-      console.error("Failed to share", err);
+      const shareUrl = `${window.location.origin}/r/${data.short_code}`;
+      await navigator.clipboard.writeText(shareUrl);
+      setShareSuccess(true);
+      setTimeout(() => setShareSuccess(false), 3500);
+    } catch (err: any) {
+      setShareError(err?.message || "Failed to create share link.");
     } finally {
       setIsSharing(false);
     }
   };
 
+  const getConfidenceBadge = (score: number) => {
+    const pct = Math.round((score || 0) * 100);
+    if (score >= 0.8) {
+      return {
+        pct,
+        cls: "bg-[#ECFDF5] text-[#0E8A5F] border-[#0E8A5F]",
+      };
+    }
+    if (score >= 0.5) {
+      return {
+        pct,
+        cls: "bg-[#FFFBEB] text-[#C97A00] border-[#C97A00]",
+      };
+    }
+    return {
+      pct,
+      cls: "bg-[#FEF2F2] text-[#C82333] border-[#C82333]",
+    };
+  };
+
   return (
-    <div className="w-full max-w-5xl mx-auto space-y-8 mt-12">
-      <div className="text-center mb-10">
-        <div className="flex justify-center mb-4">
-          {!isSharedView && (
-            <button 
+    <section className="w-full max-w-6xl mx-auto space-y-6 mt-12">
+      {/* Header Bar */}
+      <div className="border-[1.5px] border-[#0D1117] bg-[#003F91] text-white p-5 sm:p-6 shadow-[4px_4px_0px_#0D1117] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <p className="font-mono text-[10px] uppercase tracking-widest text-white/80">
+            EVENT SYNTHESIZER · VEDIC + KP + DASHA FUSION
+          </p>
+          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight flex items-center gap-2 mt-0.5">
+            <Sparkles className="w-6 h-6" />
+            Deterministic Life Synthesis
+          </h2>
+        </div>
+
+        {!isSharedView && (
+          <div className="flex flex-col items-start sm:items-end gap-1">
+            <OsButton
+              variant={shareSuccess ? "emerald" : "secondary"}
+              size="sm"
               onClick={handleShare}
               disabled={isSharing}
-              className={`flex items-center gap-2 px-6 py-2 rounded-full font-bold uppercase tracking-widest text-xs transition-all shadow-lg ${
-                shareSuccess 
-                  ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/50" 
-                  : "bg-white/5 border border-white/10 text-white hover:bg-white/10"
-              }`}
             >
               {isSharing ? (
-                <span className="animate-pulse">Generating Link...</span>
+                "Generating Link..."
               ) : shareSuccess ? (
-                <><Check className="w-4 h-4" /> Copied!</>
+                <>
+                  <Check className="w-3.5 h-3.5" /> Link Copied!
+                </>
               ) : (
-                <><Share2 className="w-4 h-4" /> Share Report</>
+                <>
+                  <Share2 className="w-3.5 h-3.5" /> Share Blueprint
+                </>
               )}
-            </button>
-          )}
-        </div>
-        <h2 className="text-4xl md:text-5xl font-light text-white font-serif flex items-center justify-center gap-4">
-          <Sparkles className="w-8 h-8 text-amber-400" />
-          The Astrologer&apos;s Oracle
-          <Sparkles className="w-8 h-8 text-amber-400" />
-        </h2>
-        <p className="text-indigo-300/80 mt-4 tracking-wide max-w-2xl mx-auto">
-          Deterministic analysis driven by classical rules and exact mathematical cusps.
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {Object.entries(eventSynthesis).map(([key, event]: [string, any], index: number) => (
-          <motion.div
-            key={key}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: index * 0.1, duration: 0.5 }}
-            className="p-6 md:p-8 rounded-2xl bg-black/40 backdrop-blur-xl border border-white/10 shadow-2xl relative overflow-hidden group"
-          >
-            {/* Subtle Gradient Glow */}
-            <div className="absolute inset-0 bg-gradient-to-br from-indigo-500/5 to-purple-500/5 opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none" />
-
-            <div className="flex justify-between items-start mb-6 relative z-10">
-              <h3 className="text-2xl font-semibold text-white tracking-wide">{event.topic}</h3>
-              <div className="flex flex-col items-end gap-1">
-                <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${event.confidence_score >= 0.8 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : event.confidence_score >= 0.5 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'}`}>
-                  {Math.round(event.confidence_score * 100)}% Confidence
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-6 relative z-10">
-              {/* Strengths */}
-              {event.reasoning && event.reasoning.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-indigo-300 mb-2">
-                    <CheckCircle className="w-4 h-4" />
-                    <h4 className="text-sm font-bold uppercase tracking-widest">Strengths & Indicators</h4>
-                  </div>
-                  <div className="p-4 rounded-xl bg-indigo-950/30 border border-indigo-500/20">
-                    <ul className="space-y-2">
-                      {event.reasoning.map((r: string, i: number) => (
-                        <li key={i} className="text-sm text-slate-300 flex items-start gap-2">
-                          <span className="text-indigo-400 mt-1">✦</span>
-                          <span className="leading-relaxed">{r}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              )}
-
-              {/* Ideal Path vs Pitfalls */}
-              <div className="grid grid-cols-1 gap-4 mt-2">
-                {event.path_a && (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2 text-emerald-400 mb-2">
-                      <TrendingUp className="w-4 h-4" />
-                      <h4 className="text-sm font-bold uppercase tracking-widest">Ideal Path</h4>
-                    </div>
-                    <div className="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/20 text-slate-300 text-sm leading-relaxed">
-                      {event.path_a}
-                    </div>
-                  </div>
-                )}
-                
-                {event.path_b && (
-                  <div className="space-y-2 mt-2">
-                    <div className="flex items-center gap-2 text-rose-400 mb-2">
-                      <AlertTriangle className="w-4 h-4" />
-                      <h4 className="text-sm font-bold uppercase tracking-widest">Pitfalls to Avoid</h4>
-                    </div>
-                    <div className="p-4 rounded-xl bg-rose-950/20 border border-rose-500/20 text-slate-300 text-sm leading-relaxed">
-                      {event.path_b}
-                    </div>
-                  </div>
-                )}
-              </div>
-              
-              <button 
-                onClick={() => handleExplain(event.topic, event.reasoning?.join(" ") || "")}
-                className="mt-6 flex items-center justify-center gap-2 w-full py-2 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 rounded-lg text-indigo-300 text-xs uppercase tracking-widest font-bold transition-colors"
-              >
-                <Sparkles className="w-4 h-4" /> Explain This
-              </button>
-            </div>
-            
-            {/* Technical Metadata Footer */}
-            {event.technical_details && (
-              <div className="mt-8 pt-4 border-t border-white/5 text-[10px] text-slate-500 font-mono uppercase tracking-tighter opacity-60">
-                Data: {event.technical_details} | KP: {event.kp_verdict}
-              </div>
+            </OsButton>
+            {shareError && (
+              <span className="font-mono text-[10px] text-[#FEF2F2]">
+                {shareError}
+              </span>
             )}
-          </motion.div>
-        ))}
+          </div>
+        )}
       </div>
 
-      {/* AI Explanation Modal */}
+      {/* Topic Windows */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {Object.entries(eventSynthesis).map(
+          ([key, event]: [string, any], index: number) => {
+            const badge = getConfidenceBadge(event.confidence_score);
+            return (
+              <motion.div
+                key={key}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: index * 0.05 }}
+              >
+                <OsWindow
+                  title={`TOPIC://${key.toUpperCase()}`}
+                  badge={`${badge.pct}% CONF`}
+                  variant="white"
+                  className="h-full"
+                  bodyClassName="flex flex-col justify-between gap-5"
+                >
+                  <div className="space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className="text-xl font-bold text-[#0D1117]">
+                        {event.topic || key.replace(/_/g, " ")}
+                      </h3>
+                      <span
+                        className={`px-2.5 py-1 border font-mono text-[11px] font-bold uppercase shrink-0 ${badge.cls}`}
+                      >
+                        {badge.pct}% Confidence
+                      </span>
+                    </div>
+
+                    {/* Reasoning */}
+                    {event.reasoning && event.reasoning.length > 0 && (
+                      <div className="border-[1.5px] border-[#0D1117] bg-[#F5F6F8] p-3.5 space-y-2">
+                        <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-[#003F91]">
+                          <CheckCircle className="w-3.5 h-3.5" />
+                          Strengths & Indicators
+                        </div>
+                        <ul className="space-y-1.5">
+                          {event.reasoning.map((r: string, i: number) => (
+                            <li
+                              key={i}
+                              className="text-xs sm:text-sm text-[#0D1117] flex items-start gap-2"
+                            >
+                              <span className="font-mono text-[#003F91] font-bold">
+                                ■
+                              </span>
+                              <span className="leading-relaxed">{r}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Path A & Path B */}
+                    {event.path_a && (
+                      <div className="border-[1.5px] border-[#0E8A5F] bg-[#ECFDF5] p-3.5 space-y-1">
+                        <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-[#0E8A5F]">
+                          <TrendingUp className="w-3.5 h-3.5" /> Ideal Path
+                        </div>
+                        <p className="text-xs sm:text-sm text-[#0D1117] leading-relaxed">
+                          {event.path_a}
+                        </p>
+                      </div>
+                    )}
+
+                    {event.path_b && (
+                      <div className="border-[1.5px] border-[#C82333] bg-[#FEF2F2] p-3.5 space-y-1">
+                        <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-[#C82333]">
+                          <AlertTriangle className="w-3.5 h-3.5" /> Pitfalls to Avoid
+                        </div>
+                        <p className="text-xs sm:text-sm text-[#0D1117] leading-relaxed">
+                          {event.path_b}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-3 pt-2 border-t border-[#E2E6EE]">
+                    <OsButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        handleExplain(
+                          event.topic || key,
+                          event.reasoning?.join(" ") || ""
+                        )
+                      }
+                      className="w-full"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#003F91]" />
+                      Explain This Plainly
+                    </OsButton>
+
+                    {event.technical_details && (
+                      <p className="font-mono text-[10px] text-slate-600 uppercase tracking-tight">
+                        DATA: {event.technical_details} | KP:{" "}
+                        {event.kp_verdict || "EVALUATED"}
+                      </p>
+                    )}
+                  </div>
+                </OsWindow>
+              </motion.div>
+            );
+          }
+        )}
+      </div>
+
+      {/* Retro-OS Explanation Modal */}
       <AnimatePresence>
         {explainingTopic && (
-          <motion.div 
+          <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#0D1117]/70 backdrop-blur-[2px]"
           >
-            <motion.div 
-              initial={{ scale: 0.95, y: 20 }}
+            <motion.div
+              initial={{ scale: 0.96, y: 12 }}
               animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.95, y: 20 }}
-              className="bg-slate-900 border border-indigo-500/30 p-8 rounded-2xl shadow-2xl max-w-lg w-full relative"
+              exit={{ scale: 0.96, y: 12 }}
+              className="w-full max-w-lg"
             >
-              <button 
-                onClick={() => setExplainingTopic(null)}
-                className="absolute top-4 right-4 text-slate-400 hover:text-white"
+              <OsWindow
+                title={`AI-TRANSLATOR://${explainingTopic.toUpperCase()}`}
+                variant="white"
+                stacked
+                headerRight={
+                  <button
+                    type="button"
+                    onClick={() => setExplainingTopic(null)}
+                    className="p-1 hover:bg-[#E8EFFA] border border-[#0D1117] cursor-pointer"
+                    aria-label="Close modal"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                }
               >
-                <X className="w-6 h-6" />
-              </button>
-              
-              <div className="flex items-center gap-3 mb-6">
-                <div className="p-2 bg-indigo-500/20 rounded-lg">
-                  <Sparkles className="w-6 h-6 text-indigo-400" />
-                </div>
-                <h3 className="text-xl font-bold text-white capitalize">
-                  Explaining: {explainingTopic.replace("_", " ")}
-                </h3>
-              </div>
-
-              {!explanationResult ? (
-                <div className="flex flex-col items-center justify-center py-12 gap-4">
-                  <div className="w-8 h-8 border-4 border-indigo-500/30 border-t-indigo-500 rounded-full animate-spin"></div>
-                  <p className="text-slate-400 text-sm font-medium animate-pulse">Translating astrological math...</p>
-                </div>
-              ) : (
-                <div className="text-slate-200 leading-relaxed text-lg font-serif bg-indigo-950/30 p-6 rounded-xl border border-indigo-500/20">
-                  {explanationResult}
-                </div>
-              )}
+                {!explanationResult ? (
+                  <div className="flex flex-col items-center justify-center py-10 gap-3">
+                    <div className="w-7 h-7 border-[3px] border-[#003F91] border-t-transparent rounded-full animate-spin" />
+                    <p className="font-mono text-xs font-bold uppercase tracking-wider text-[#003F91]">
+                      Translating celestial math...
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="border-[1.5px] border-[#0D1117] bg-[#F5F6F8] p-4 text-sm sm:text-base leading-relaxed text-[#0D1117]">
+                      {explanationResult}
+                    </div>
+                    <div className="flex justify-end">
+                      <OsButton
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setExplainingTopic(null)}
+                      >
+                        Close Window
+                      </OsButton>
+                    </div>
+                  </div>
+                )}
+              </OsWindow>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+    </section>
   );
 }

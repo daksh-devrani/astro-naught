@@ -119,14 +119,14 @@ def main():
         for h in range(1, 13):
             sig = evaluator.get_significators(h)
             assert sig["house"] == h
-            assert "levels" in sig
+            assert "L1" in sig and "L2" in sig and "L3" in sig and "L4" in sig
             assert "ordered" in sig
     
     total += 1; passed += test_section("Significators computed for all 12 houses", test_significators)
     
     sig7 = evaluator.get_significators(7)
     print(f"    House 7 significators: {sig7['ordered']}")
-    print(f"    House 7 L1: {sig7['levels'].get('L1', [])}")
+    print(f"    House 7 L1: {sig7.get('L1', [])}")
     
     # --------- Ruling Planets ---------
     print(f"\n[5] RULING PLANETS")
@@ -206,9 +206,9 @@ def main():
         assert "kp_analysis" in profile, "Missing kp_analysis in output"
         kp = profile["kp_analysis"]
         assert "promise_analysis" in kp, "Missing promise_analysis"
-        assert "significator_table" in kp, "Missing significator_table"
+        assert "significators" in kp, "Missing significators"
         assert "ruling_planets" in kp, "Missing ruling_planets"
-        assert "kp_cusps" in kp, "Missing kp_cusps"
+        assert "cusps" in kp, "Missing cusps"
         return profile
     
     total += 1; passed += test_section("Full KP pipeline produces valid JSON", test_full_pipeline)
@@ -218,9 +218,9 @@ def main():
         kp_profile = compiler.build_kp_profile()
         
         assert "promise_analysis" in kp_profile
-        assert "significator_table" in kp_profile
+        assert "significators" in kp_profile
         assert "ruling_planets" in kp_profile
-        assert "kp_cusps" in kp_profile
+        assert "cusps" in kp_profile
     
     total += 1; passed += test_section("build_kp_profile() produces complete KP output", test_kp_profile_method)
     

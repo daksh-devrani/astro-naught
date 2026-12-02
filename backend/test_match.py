@@ -1,10 +1,10 @@
 import sys
 import os
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from engine.math_engine import VedicMathEngine
-from engine.astrology import AstrologyEngine
-from engine.ashtakoot import AshtakootCalculator
+from backend.engine.math_engine import VedicMathEngine
+from backend.engine.astrology import AstrologyEngine
+from backend.engine.ashtakoot import AshtakootCalculator
 
 math_engine = VedicMathEngine()
 astrology_engine = AstrologyEngine()
@@ -13,14 +13,14 @@ astrology_engine = AstrologyEngine()
 # UTC time: 07:17 AM
 m1 = math_engine.calculate_positions(2005, 9, 27, 7, 17, 28.3670, 79.4304, 'KP')
 c1 = astrology_engine.generate_chart(m1, 'KP')
-moon_deg_1 = c1["planets"]["Moon"]["longitude"]
+moon_deg_1 = c1["planets"]["Moon"]["absolute_degree"]
 moon_sign_1 = c1["planets"]["Moon"]["sign_number"]
 
 # Person 2: 27-02-1999 2:51pm Bareilly
 # UTC time: 09:21 AM
 m2 = math_engine.calculate_positions(1999, 2, 27, 9, 21, 28.3670, 79.4304, 'KP')
 c2 = astrology_engine.generate_chart(m2, 'KP')
-moon_deg_2 = c2["planets"]["Moon"]["longitude"]
+moon_deg_2 = c2["planets"]["Moon"]["absolute_degree"]
 moon_sign_2 = c2["planets"]["Moon"]["sign_number"]
 
 res = AshtakootCalculator.calculate(moon_deg_1, moon_deg_2, moon_sign_1, moon_sign_2)
